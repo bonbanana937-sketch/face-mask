@@ -9,6 +9,22 @@
 </head>
 <body>
 
+<div class="bootFail" id="bootFail" hidden>
+  <strong>الصفحة دي مش هتشتغل من الملف اللي على جهازك</strong>
+  <p>كروم بيمنع تشغيل الموقع والكاميرا لما تفتح الصفحة بالدبل كليك من الفولدر (file://). افتح اللينك ده في كروم:</p>
+  <a href="https://bonbanana937-sketch.github.io/face-mask/">https://bonbanana937-sketch.github.io/face-mask/</a>
+</div>
+<script>
+(function () {
+  var banner = document.getElementById('bootFail');
+  function show() { if (banner) banner.hidden = false; }
+  if (location.protocol === 'file:') { show(); }
+  setTimeout(function () {
+    if (!window.__bootStarted) { show(); }
+  }, 4000);
+})();
+</script>
+
 <header class="top">
   <div class="brand">
     <span class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></svg></span>
@@ -74,6 +90,23 @@
         <input type="checkbox" id="transparentBg">
         <span>خلفية شفافة (لـ OBS Browser Source)</span>
       </label>
+    </div>
+
+    <div class="group">
+      <div class="label">حالة إذن الكاميرا</div>
+      <div class="permRow" id="permRow"><span class="pdot" id="permDot"></span><span id="permText">بستأكد…</span></div>
+      <details class="helpBox" id="helpBox">
+        <summary>إزاي أسمح بالكاميرا في كروم على ويندوز؟</summary>
+        <ol>
+          <li>بص على شمال اللينك فوق، جنب العنوان: هتلاقي أيقونة <b>قفل</b> أو أيقونة <b>كاميرا</b> مشطوبة.</li>
+          <li>دوس عليها، وبعدين دوس <b>Site settings</b> (إعدادات الموقع).</li>
+          <li>دور على <b>Camera</b> وغيّرها لـ <b>Allow</b> (السماح).</li>
+          <li>اقفل التاب وافتحه تاني، أو دوس <b>F5</b>، وبعدين دوس «شغّل الكاميرا».</li>
+        </ol>
+        <p>لو مفيش أيقونة قفل خالص، يبقى الصفحة مفتوحة من ملف على جهازك. افتح اللينك من النت:
+          <a href="https://bonbanana937-sketch.github.io/face-mask/">bonbanana937-sketch.github.io/face-mask</a>
+        </p>
+      </details>
     </div>
 
     <div class="group">

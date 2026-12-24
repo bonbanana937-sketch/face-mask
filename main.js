@@ -1,5 +1,7 @@
 import { FaceMaskApp } from './app.js';
 
+window.__bootStarted = true;
+
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const canvas = $('view');
@@ -21,6 +23,10 @@ const alphaIn = $('alpha');
 const alphaOut = $('alphaOut');
 const mirrorIn = $('mirror');
 const stage = $('stage');
+const permRow = $('permRow');
+const permText = $('permText');
+const helpBox = $('helpBox');
+const bootFail = $('bootFail');
 
 const app = new FaceMaskApp({ video, canvas });
 window.__app = app;
@@ -53,20 +59,62 @@ async function boot() {
 
 function camErrorText(e) {
   const n = e && e.name;
-  if (n === 'NotAllowedError' || n === 'SecurityError') return 'الكاميرا مرفوضة. دوس على أيقونة الكاميرا في شريط العنوان واسمح بيها، وبعدها جرّب تاني.';
-  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'مفيش كاميرا متوصلة بالجهاز.';
-  if (n === 'NotReadableError') return 'الكاميرا مشغولة في برنامج تاني (زوم / تيمز / OBS). اقفله وجرّب تاني.';
+  if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError')
+    return 'الإذن مرفوض. دوس على أيقونة القفل جنب اللينك فوق ← Site settings ← Camera ← Allow، وبعدها اعمل تحديث للصفحة (F5) ودوس «شغّل الكاميرا» تاني.';
+  if (n === 'NotFoundError' || n === 'DevicesNotFoundError')
+    return 'مفيش كاميرا متوصلة بالجهاز أو الكاميرا متقفولة من ويندوز: Settings ← Privacy & security ← Camera ← اسمح للكاميرا وللمتصفح.';
+  if (n === 'OverconstrainedError')
+    return 'الكاميرا مش بتدعم الإعدادات المطلوبة. جرّب كاميرا تانية من زر «بدّل الكاميرا».';
+  if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError')
+    return 'الكاميرا مشغولة في برنامج تاني (زوم / تيمز / OBS). اقفله وجرّب تاني.';
   return 'مش قادر أفتح الكاميرا: ' + (e && e.message ? e.message : e);
 }
 
+function setPerm(state) {
+  const map = {
+    granted: ['granted', 'مسموح ✓'],
+    prompt: ['prompt', 'لسه ما اتسألتش — كروم هيسألك أول ما تدوس «شغّل الكاميرا»'],
+    denied: ['denied', 'مرفوض — لازم تسمحه من أيقونة القفل جنب اللينك فوق'],
+    unknown: ['', 'المتصفح مش بيقولي حالة الإذن'],
+  };
+  const m = map[state] || map.unknown;
+  permRow.className = 'permRow ' + m[0];
+  permText.textContent = m[1];
+  if (state === 'denied') helpBox.open = true;
+}
+
+async function watchPerm() {
+  if (!navigator.permissions || !navigator.permissions.query) { setPerm('unknown'); return; }
+  try {
+    const st = await navigator.permissions.query({ name: 'camera' });
+    setPerm(st.state);
+    st.onchange = () => setPerm(st.state);
+  } catch { setPerm('unknown'); }
+}
+
 async function startCamera() {
-  setStatus('بستأذن الكاميرا…');
+  if (location.protocol === 'file:') {
+    if (bootFail) bootFail.hidden = false;
+    setStatus('الصفحة مفتوحة من ملف على جهازك، وكروم بيمنع الكاميرا في الحالة دي. افتح اللينك من النت.', 'err');
+    return;
+  }
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setStatus('المتصفح مش بيسمح بالكاميرا على الصفحة دي. لازم تفتحها من لينك https.', 'err');
+    return;
+  }
+  setStatus('بستأذن الكاميرا… لو كروم سأل، دوس Allow / السماح.');
   try {
     await app.startCamera();
   } catch (e) {
     setStatus(camErrorText(e), 'err');
+    const n = e && e.name;
+    if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') {
+      helpBox.open = true;
+      setPerm('denied');
+    }
     return;
   }
+  setPerm('granted');
   empty.hidden = true;
   setChip(true, 'الكاميرا شغالة');
   btnCam.textContent = 'اقفل الكاميرا';
@@ -161,3 +209,4 @@ setInterval(() => {
 }, 1000);
 
 boot();
+watchPerm();
