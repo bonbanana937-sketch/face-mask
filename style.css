@@ -11,6 +11,7 @@
   --radius:18px;
 }
 *{box-sizing:border-box}
+[hidden]{display:none !important}
 html,body{margin:0;padding:0}
 body{
   background:radial-gradient(1200px 600px at 80% -10%, #16304a 0%, transparent 60%), var(--bg);
