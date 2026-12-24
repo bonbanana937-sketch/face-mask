@@ -30,6 +30,10 @@ const bootFail = $('bootFail');
 
 const app = new FaceMaskApp({ video, canvas });
 window.__app = app;
+// apply the sliders' starting values so a cached older app.js can't disagree with the UI
+app.setAlpha(Number(alphaIn.value) / 100);
+app.setExpand(Number($('expand').value) / 100);
+app.setHairExt(Number($('hair').value) / 100);
 
 function setStatus(msg, cls = '') {
   statusEl.textContent = msg;
