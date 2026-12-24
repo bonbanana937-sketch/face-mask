@@ -110,7 +110,7 @@ export class FaceMaskApp {
     this.onState = opts.onState || (() => {});
     this.alpha = 1;
     this.expand = 0.08;
-    this.hairExt = 0.4;
+    this.hairExt = 0.0;
     this.hairBoost = 0.85;
     this.hairWide = 1.3;
     this.matchLight = true;
