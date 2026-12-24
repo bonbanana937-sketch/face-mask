@@ -110,6 +110,9 @@ export class FaceMaskApp {
     this.onState = opts.onState || (() => {});
     this.alpha = 1;
     this.expand = 0.08;
+    this.hairExt = 0.4;
+    this.hairBoost = 0.85;
+    this.hairWide = 1.3;
     this.matchLight = true;
     this.smooth = true;
     this.speaking = false;
@@ -295,6 +298,8 @@ export class FaceMaskApp {
 
   setAlpha(a) { this.alpha = Math.max(0, Math.min(1, a)); }
   setExpand(e) { this.expand = Math.max(0, Math.min(0.3, e)); }
+  setHairExt(h) { this.hairExt = Math.max(0, Math.min(0.6, h)); }
+  setHairTune(boost, wide) { this.hairBoost = Math.max(0, Math.min(1, boost)); this.hairWide = Math.max(0, Math.min(2.5, wide)); }
   setMatchLight(v) { this.matchLight = !!v; }
   setSmooth(v) { this.smooth = !!v; this._prevLm = null; }
   setSpeaking(v) { this.speaking = !!v; if (!v) { this.mouthOpen = 0; this.mouthLevel = null; } }
@@ -427,11 +432,26 @@ export class FaceMaskApp {
     }
     cx /= NPTS; cy /= NPTS; su /= NPTS; sv /= NPTS;
 
+    // face height in screen pixels, used by the hair extension and the mouth animation
+    const chinY = lms[152].y * H;
+    const topY = lms[10].y * H;
+    const faceH = Math.max(10, chinY - topY);
+
+    // hair extension: pull the top edge of the mesh up over the hair.
+    // The lift is capped by how much of the source photo sits above its own hairline,
+    // so the mask shows the source's hair instead of smearing the image edge.
+    let liftFace = 0, srcFH = 0.4;
+    if (this.hairExt > 0.001) {
+      const srcTop = this.srcLm[10].y, srcChin = this.srcLm[152].y;
+      srcFH = Math.max(0.02, Math.abs(srcChin - srcTop));
+      const avail = Math.max(0, srcTop - 0.012) / srcFH;
+      liftFace = Math.min(this.hairExt, avail);
+    }
+
     // jaw / mouth animation while speaking
-    let mY = 0, chinY = 0, mcx = 0, mouthW = 1;
+    let mY = 0, mcx = 0, mouthW = 1;
     if (this.mouthOpen > 0.01) {
       mY = lms[14].y * H;
-      chinY = lms[152].y * H;
       mcx = (this.mirror ? 1 - lms[14].x : lms[14].x) * W;
       mouthW = Math.abs(lms[291].x - lms[61].x) * W || 1;
     }
@@ -442,6 +462,24 @@ export class FaceMaskApp {
       const py = l.y * H;
       let vx = cx + (px - cx) * f;
       let vy = cy + (py - cy) * (1 + (f - 1) * 1.0);
+      let liftUv = 0, widen = 1, alphaW = FEATHER[i];
+      if (liftFace > 0.001) {
+        // u: 0 at the chin, 1 at the top of the forehead
+        let u = (chinY - py) / faceH;
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        let w = (u - 0.52) / 0.40;
+        w = w < 0 ? 0 : w > 1 ? 1 : w;
+        w = w * w * (3 - 2 * w);
+        // only the outer rings of the mesh move, so the inner face keeps its mapping
+        w *= 1 - FEATHER[i];
+        if (w > 0.001) {
+          vy -= liftFace * faceH * w;
+          widen = 1 + this.hairWide * liftFace * w;
+          vx = cx + (vx - cx) * widen;
+          liftUv = liftFace * srcFH * w;
+          alphaW = FEATHER[i] + (1 - FEATHER[i]) * w * this.hairBoost;
+        }
+      }
       if (this.mouthOpen > 0.01 && vy > mY) {
         const dy = Math.min(1, (vy - mY) / Math.max(8, chinY - mY));
         const dx = Math.abs(vx - mcx) / Math.max(10, mouthW * 0.8);
@@ -453,8 +491,8 @@ export class FaceMaskApp {
       verts[i * 5 + 1] = vy;
       const uf = 1 + (f - 1) * 0.12;
       verts[i * 5 + 2] = su + (s.x - su) * uf;
-      verts[i * 5 + 3] = sv + (s.y - sv) * uf;
-      verts[i * 5 + 4] = FEATHER[i];
+      verts[i * 5 + 3] = sv + (s.y - sv) * uf - liftUv;
+      verts[i * 5 + 4] = alphaW;
     }
     gl.useProgram(this.pMesh);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);

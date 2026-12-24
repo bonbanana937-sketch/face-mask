@@ -189,6 +189,13 @@ expandIn.addEventListener('input', () => {
   app.setExpand(v / 100);
   expandOut.textContent = v + '%';
 });
+const hairIn = $('hair');
+const hairOut = $('hairOut');
+hairIn.addEventListener('input', () => {
+  const v = Number(hairIn.value);
+  app.setHairExt(v / 100);
+  hairOut.textContent = v + '%';
+});
 $('matchLight').addEventListener('change', (e) => app.setMatchLight(e.target.checked));
 $('transparentBg').addEventListener('change', (e) => {
   app.setTransparent(e.target.checked);
