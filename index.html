@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>قناع الوش — ركّب صورة على وشك</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <span class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></svg></span>
+    <div>
+      <h1>قناع الوش</h1>
+      <p>افتح الكاميرا، ارفع صورة فيها وش، والوش يتركّب على وشك ويتحرّك معاك.</p>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="stageWrap">
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted autoplay hidden></video>
+      <canvas id="view"></canvas>
+      <div class="chip" id="chip"><span class="dot"></span><span id="chipText">الكاميرا مقفولة</span></div>
+      <div class="overlay" id="overlay">
+        <div class="spinner"></div>
+        <span id="overlayText">بحمّل المحرك…</span>
+      </div>
+      <div class="empty" id="empty">
+        <strong>جاهز</strong>
+        <span>دوس «شغّل الكاميرا» ووافق على إذن الكاميرا</span>
+      </div>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="group">
+      <button id="btnCam" class="btn primary">شغّل الكاميرا</button>
+      <button id="btnSwitch" class="btn ghost" hidden>بدّل الكاميرا</button>
+    </div>
+
+    <div class="group">
+      <div class="label">الصورة اللي هتركّبها</div>
+      <div class="row">
+        <label class="btn file" for="fileInput">ارفع صورة</label>
+        <label class="btn file" for="camInput">صوّر صورة</label>
+      </div>
+      <input type="file" id="fileInput" accept="image/*" hidden>
+      <input type="file" id="camInput" accept="image/*" capture="user" hidden>
+      <div class="srcBox" id="srcBox" hidden>
+        <img id="srcThumb" alt="">
+        <div class="srcInfo">
+          <span id="srcName">صورة</span>
+          <button id="btnClearSrc" class="linkBtn">امسح الصورة</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="label">إعدادات</div>
+      <label class="sliderRow">
+        <span>قوة التركيب</span>
+        <input type="range" id="alpha" min="30" max="100" value="100">
+        <output id="alphaOut">100%</output>
+      </label>
+      <label class="checkRow">
+        <input type="checkbox" id="mirror" checked>
+        <span>اعكس الصورة (زي المراية)</span>
+      </label>
+      <label class="checkRow">
+        <input type="checkbox" id="transparentBg">
+        <span>خلفية شفافة (لـ OBS Browser Source)</span>
+      </label>
+    </div>
+
+    <div class="group">
+      <button id="btnShot" class="btn accent" disabled>التقط صورة</button>
+      <div class="status" id="status">لسه ما بدأتش.</div>
+    </div>
+
+    <p class="note">
+      كل الحساب بيحصل جوه المتصفح — مفيش أي صورة بتترفع لأي سيرفر.
+    </p>
+  </aside>
+</main>
+
+<footer class="foot">
+  <span>النسخة الأولى: الصورة بتتركّب على الوش كقناع بيتحرّك معاك — مش تبديل وش واقعي.</span>
+  <a href="test.html">اختبار تلقائي</a>
+</footer>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
