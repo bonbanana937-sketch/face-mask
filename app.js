@@ -109,7 +109,7 @@ export class FaceMaskApp {
     this.onStatus = opts.onStatus || (() => {});
     this.onState = opts.onState || (() => {});
     this.alpha = 1;
-    this.expand = 0.06;
+    this.expand = 0.28;
     this.matchLight = true;
     this.smooth = true;
     this.speaking = false;
@@ -380,7 +380,7 @@ export class FaceMaskApp {
         lms = res && res.faceLandmarks && res.faceLandmarks.length ? res.faceLandmarks[0] : null;
       } catch (e) { /* keep last frame */ }
       this._frameNo++;
-      if (this.segmenter && this._frameNo % 3 === 0 && v.readyState >= 2) {
+      if (this.segmenter && this._frameNo % 1 === 0 && v.readyState >= 2) {
         try {
           const seg = this.segmenter.segmentForVideo(v, performance.now());
           const mk = seg.categoryMask;
@@ -491,8 +491,9 @@ export class FaceMaskApp {
       }
       verts[i * 5] = vx;
       verts[i * 5 + 1] = vy;
-      verts[i * 5 + 2] = su + (s.x - su) * f;
-      verts[i * 5 + 3] = sv + (s.y - sv) * f;
+      const uf = 1 + (f - 1) * 0.12;
+      verts[i * 5 + 2] = su + (s.x - su) * uf;
+      verts[i * 5 + 3] = sv + (s.y - sv) * uf;
       verts[i * 5 + 4] = FEATHER[i];
     }
     gl.useProgram(this.pMesh);
@@ -516,7 +517,7 @@ export class FaceMaskApp {
       const base = Math.min(1.45, Math.max(0.7, luma(this.liveMean) / Math.max(0.05, luma(this.srcMean))));
       for (let k = 0; k < 3; k++) {
         const pc = this.liveMean[k] / Math.max(0.04, this.srcMean[k]);
-        gain[k] = Math.min(1.6, Math.max(0.62, base * (1 + 0.3 * (pc - 1))));
+        gain[k] = Math.min(1.7, Math.max(0.55, base * (1 + 0.55 * (pc - 1))));
       }
     }
     gl.uniform3f(this.uMesh.gain, gain[0], gain[1], gain[2]);
@@ -541,7 +542,7 @@ export class FaceMaskApp {
         lms = res && res.faceLandmarks && res.faceLandmarks.length ? res.faceLandmarks[0] : null;
       } catch {}
       this._frameNo++;
-      if (this.segmenter && this._frameNo % 3 === 0 && v.readyState >= 2) {
+      if (this.segmenter && this._frameNo % 1 === 0 && v.readyState >= 2) {
         try {
           const seg = this.segmenter.segmentForVideo(v, performance.now());
           const mk = seg.categoryMask;
