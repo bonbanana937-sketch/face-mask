@@ -20,13 +20,16 @@ const VS_MESH = `
 attribute vec2 a_pos;
 attribute vec2 a_uv;
 attribute float a_a;
+attribute float a_e;
 uniform vec2 u_res;
 varying vec2 v_uv;
 varying float v_a;
+varying float v_e;
 varying vec2 v_spos;
 void main(){
   v_uv = a_uv;
   v_a = a_a;
+  v_e = a_e;
   vec2 c = a_pos / u_res;
   v_spos = c;
   gl_Position = vec4(c.x * 2.0 - 1.0, 1.0 - c.y * 2.0, 0.0, 1.0);
@@ -36,6 +39,7 @@ const FS_MESH = `
 precision mediump float;
 varying vec2 v_uv;
 varying float v_a;
+varying float v_e;
 varying vec2 v_spos;
 uniform sampler2D u_tex;
 uniform sampler2D u_mask;
@@ -43,9 +47,15 @@ uniform float u_alpha;
 uniform float u_useMask;
 uniform float u_mirror;
 uniform vec3 u_gain;
+uniform vec3 u_tint;
+uniform float u_tintAmt;
 void main(){
   vec4 c = texture2D(u_tex, v_uv);
   vec3 rgb = clamp(c.rgb * u_gain, 0.0, 1.0);
+  // melt the outer band of the mask into the skin the camera is showing,
+  // so there is no cut line where the photo ends
+  float tw = clamp(v_e * u_tintAmt, 0.0, 0.9);
+  rgb = mix(rgb, u_tint, tw);
   float m = 1.0;
   if (u_useMask > 0.5) {
     float mx = u_mirror > 0.5 ? 1.0 - v_spos.x : v_spos.x;
@@ -57,7 +67,7 @@ void main(){
 `;
 
 // Soft edge: fade the outer rings of the mesh so the mask blends into the face.
-const FEATHER = (() => {
+const _RINGMESH = (() => {
   const n = NPTS;
   const edgeCount = new Map();
   for (let i = 0; i < FACE_TRIANGLES.length; i += 3) {
@@ -69,12 +79,13 @@ const FEATHER = (() => {
     }
   }
   const adj = Array.from({ length: n }, () => []);
-  const ring = new Int8Array(n).fill(9);
+  const ring = new Int8Array(n).fill(99);
+  // adjacency over EVERY triangle edge, so the distance rings really step inward;
+  // the outline (edges used by a single triangle) is ring 0
   for (const [key, c] of edgeCount) {
-    if (c !== 1) continue;
     const a = Math.floor(key / 1000), b = key % 1000;
     adj[a].push(b); adj[b].push(a);
-    ring[a] = 0; ring[b] = 0;
+    if (c === 1) { ring[a] = 0; ring[b] = 0; }
   }
   const q = [];
   for (let i = 0; i < n; i++) if (ring[i] === 0) q.push(i);
@@ -83,8 +94,14 @@ const FEATHER = (() => {
     for (const w of adj[v]) if (ring[w] > ring[v] + 1) { ring[w] = ring[v] + 1; q.push(w); }
   }
   const w = [0.0, 0.5, 0.85, 1];
-  return new Float32Array(Array.from({ length: n }, (_, i) => w[Math.min(3, ring[i])]));
+  const alpha = new Float32Array(Array.from({ length: n }, (_, i) => w[Math.min(3, ring[i])]));
+  return { alpha, ring };
 })();
+const FEATHER = _RINGMESH.alpha;
+const RING = _RINGMESH.ring;
+// wider, smoother alpha ramp used by the edge blend (index = distance in rings from the outline)
+const WIDE = [0.0, 0.12, 0.35, 0.62, 0.85, 1.0];
+const wideAlpha = (i) => WIDE[Math.min(5, RING[i])];
 
 function sh(gl, type, src) {
   const s = gl.createShader(type);
@@ -113,8 +130,10 @@ export class FaceMaskApp {
     this.hairExt = 0.0;
     this.hairBoost = 0.85;
     this.hairWide = 1.3;
-    this.topFill = 1.0;
+    this.topFill = 0.0;
     this.topLift = 0.075;
+    this.edgeBlend = 0.7;
+    this.skinTint = null;
     this.autoHairline = true;
     this._hairlineLift = 0;
     this._hlFrame = 0;
@@ -154,7 +173,7 @@ export class FaceMaskApp {
     this.pBg = prog(gl, VS_BG, FS_BG);
     this.pMesh = prog(gl, VS_MESH, FS_MESH);
     this.uBg = { pos: gl.getAttribLocation(this.pBg, 'a_pos'), uv: gl.getAttribLocation(this.pBg, 'a_uv'), tex: gl.getUniformLocation(this.pBg, 'u_tex') };
-    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res'), gain: gl.getUniformLocation(this.pMesh, 'u_gain'), mask: gl.getUniformLocation(this.pMesh, 'u_mask'), useMask: gl.getUniformLocation(this.pMesh, 'u_useMask'), mirror: gl.getUniformLocation(this.pMesh, 'u_mirror') };
+    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), ee: gl.getAttribLocation(this.pMesh, 'a_e'), tint: gl.getUniformLocation(this.pMesh, 'u_tint'), tintAmt: gl.getUniformLocation(this.pMesh, 'u_tintAmt'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res'), gain: gl.getUniformLocation(this.pMesh, 'u_gain'), mask: gl.getUniformLocation(this.pMesh, 'u_mask'), useMask: gl.getUniformLocation(this.pMesh, 'u_useMask'), mirror: gl.getUniformLocation(this.pMesh, 'u_mirror') };
 
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -162,7 +181,7 @@ export class FaceMaskApp {
 
     this.posBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(NPTS * 5), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(NPTS * 6), gl.DYNAMIC_DRAW);
     this.idxBuf = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.idxBuf);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, FACE_TRIANGLES, gl.STATIC_DRAW);
@@ -309,6 +328,7 @@ export class FaceMaskApp {
     this.topFill = Math.max(0, Math.min(1, fill));
     if (lift !== undefined && lift !== null) this.topLift = Math.max(0, Math.min(0.2, lift));
   }
+  setEdgeBlend(v) { this.edgeBlend = Math.max(0, Math.min(1, v)); }
   setHairTune(boost, wide) { this.hairBoost = Math.max(0, Math.min(1, boost)); this.hairWide = Math.max(0, Math.min(2.5, wide)); }
   setMatchLight(v) { this.matchLight = !!v; }
   setSmooth(v) { this.smooth = !!v; this._prevLm = null; }
@@ -335,6 +355,38 @@ export class FaceMaskApp {
       for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
       return [r / n / 255, g / n / 255, b / n / 255];
     } catch { return null; }
+  }
+
+  // mean colour of a rectangle of the camera frame, used as the skin tone the mask edge melts into
+  _rectMean(source, x0, y0, x1, y1, sw, sh) {
+    if (!this._tiny) {
+      this._tiny = document.createElement('canvas');
+      this._tiny.width = 10; this._tiny.height = 10;
+      this._tinyCtx = this._tiny.getContext('2d', { willReadFrequently: true });
+    }
+    const cx0 = Math.max(0, Math.min(1, x0)), cy0 = Math.max(0, Math.min(1, y0));
+    const cx1 = Math.max(0, Math.min(1, x1)), cy1 = Math.max(0, Math.min(1, y1));
+    const rw = (cx1 - cx0) * sw, rh = (cy1 - cy0) * sh;
+    if (!(rw > 2 && rh > 2)) return null;
+    try {
+      this._tinyCtx.drawImage(source, cx0 * sw, cy0 * sh, rw, rh, 0, 0, 10, 10);
+      const d = this._tinyCtx.getImageData(0, 0, 10, 10).data;
+      let r = 0, g = 0, b = 0;
+      const n = d.length / 4;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+      return [r / n / 255, g / n / 255, b / n / 255];
+    } catch { return null; }
+  }
+
+  // skin tone of the forehead band just below the mask's top edge (always bare skin, never hair)
+  _skinMean(source, lm, sw, sh) {
+    const top = lm[10], chin = lm[152];
+    const faceH = Math.abs(chin.y - top.y);
+    const faceW = Math.abs(lm[454].x - lm[234].x);
+    if (!(faceH > 0.01) || !(faceW > 0.01)) return null;
+    const x0 = top.x - faceW * 0.14, x1 = top.x + faceW * 0.14;
+    const y0 = top.y + faceH * 0.03, y1 = top.y + faceH * 0.14;
+    return this._rectMean(source, x0, y0, x1, y1, sw, sh);
   }
 
   _analyze(lm) {
@@ -430,9 +482,14 @@ export class FaceMaskApp {
       this._frameNo++;
       if (lms) {
         lms = this._smoothLm(lms);
+        const vv = this.video;
         if (this.matchLight && this._frameNo % 8 === 0) {
-          const vm = this._meanOf(v, lms, v.videoWidth, v.videoHeight);
+          const vm = this._meanOf(vv, lms, vv.videoWidth, vv.videoHeight);
           if (vm) this.liveMean = this.liveMean ? this.liveMean.map((x, i) => x * 0.6 + vm[i] * 0.4) : vm;
+        }
+        {
+          const sk = this._skinMean(vv, lms, vv.videoWidth, vv.videoHeight);
+          if (sk) this.skinTint = this.skinTint ? this.skinTint.map((x, i) => x * 0.55 + sk[i] * 0.45) : sk;
         }
       }
       this.lastLandmarks = lms;
@@ -485,7 +542,7 @@ export class FaceMaskApp {
 
     if (!lms || !this.srcLm) return;
 
-    const verts = new Float32Array(NPTS * 5);
+    const verts = new Float32Array(NPTS * 6);
     let cx = 0, cy = 0, su = 0, sv = 0;
     for (let i = 0; i < NPTS; i++) {
       const l = lms[i], s = this.srcLm[i];
@@ -539,7 +596,9 @@ export class FaceMaskApp {
       const py = l.y * H;
       let vx = cx + (px - cx) * f;
       let vy = cy + (py - cy) * (1 + (f - 1) * 1.0);
-      let liftUv = 0, widen = 1, alphaW = FEATHER[i];
+      let liftUv = 0, widen = 1;
+      // blend the base ramp toward the wider one: this is what dissolves the edge
+      let alphaW = FEATHER[i] + (wideAlpha(i) - FEATHER[i]) * this.edgeBlend;
       if (liftFace > 0.001) {
         // u: 0 at the chin, 1 at the top of the forehead
         let u = (chinY - py) / faceH;
@@ -554,7 +613,7 @@ export class FaceMaskApp {
           widen = 1 + this.hairWide * liftFace * w;
           vx = cx + (vx - cx) * widen;
           liftUv = uvLiftFace * srcFH * w;
-          alphaW = FEATHER[i] + (1 - FEATHER[i]) * w * alphaBoost;
+          alphaW = alphaW + (1 - alphaW) * w * alphaBoost;
         }
       }
       if (this.mouthOpen > 0.01 && vy > mY) {
@@ -564,22 +623,25 @@ export class FaceMaskApp {
         vy += this.mouthOpen * 0.06 * H * w;
         vx += (vx - mcx) * 0.12 * w * this.mouthOpen;
       }
-      verts[i * 5] = vx;
-      verts[i * 5 + 1] = vy;
+      verts[i * 6] = vx;
+      verts[i * 6 + 1] = vy;
       const uf = 1 + (f - 1) * 0.12;
-      verts[i * 5 + 2] = su + (s.x - su) * uf;
-      verts[i * 5 + 3] = sv + (s.y - sv) * uf - liftUv;
-      verts[i * 5 + 4] = alphaW;
+      verts[i * 6 + 2] = su + (s.x - su) * uf;
+      verts[i * 6 + 3] = sv + (s.y - sv) * uf - liftUv;
+      verts[i * 6 + 4] = alphaW;
+      verts[i * 6 + 5] = Math.max(0, Math.min(1, 1 - alphaW));
     }
     gl.useProgram(this.pMesh);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts);
     gl.enableVertexAttribArray(this.uMesh.pos);
-    gl.vertexAttribPointer(this.uMesh.pos, 2, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(this.uMesh.pos, 2, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(this.uMesh.uv);
-    gl.vertexAttribPointer(this.uMesh.uv, 2, gl.FLOAT, false, 20, 8);
+    gl.vertexAttribPointer(this.uMesh.uv, 2, gl.FLOAT, false, 24, 8);
     gl.enableVertexAttribArray(this.uMesh.aa);
-    gl.vertexAttribPointer(this.uMesh.aa, 1, gl.FLOAT, false, 20, 16);
+    gl.vertexAttribPointer(this.uMesh.aa, 1, gl.FLOAT, false, 24, 16);
+    gl.enableVertexAttribArray(this.uMesh.ee);
+    gl.vertexAttribPointer(this.uMesh.ee, 1, gl.FLOAT, false, 24, 20);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.idxBuf);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.photoTex);
@@ -596,6 +658,9 @@ export class FaceMaskApp {
       }
     }
     gl.uniform3f(this.uMesh.gain, gain[0], gain[1], gain[2]);
+    const tint = this.skinTint || this.liveMean || [0.72, 0.55, 0.45];
+    gl.uniform3f(this.uMesh.tint, tint[0], tint[1], tint[2]);
+    gl.uniform1f(this.uMesh.tintAmt, this.edgeBlend * 1.25);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     gl.uniform1i(this.uMesh.mask, 1);
@@ -619,9 +684,14 @@ export class FaceMaskApp {
       this._frameNo++;
       if (lms) {
         lms = this._smoothLm(lms);
+        const vv = this.video;
         if (this.matchLight && this._frameNo % 8 === 0) {
-          const vm = this._meanOf(v, lms, v.videoWidth, v.videoHeight);
+          const vm = this._meanOf(vv, lms, vv.videoWidth, vv.videoHeight);
           if (vm) this.liveMean = this.liveMean ? this.liveMean.map((x, i) => x * 0.6 + vm[i] * 0.4) : vm;
+        }
+        {
+          const sk = this._skinMean(vv, lms, vv.videoWidth, vv.videoHeight);
+          if (sk) this.skinTint = this.skinTint ? this.skinTint.map((x, i) => x * 0.55 + sk[i] * 0.45) : sk;
         }
       }
       this.lastLandmarks = lms;

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1220">
 <title>قناع الوش — ركّب صورة على وشك</title>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -93,9 +93,14 @@
         <output id="expandOut">8%</output>
       </label>
       <label class="sliderRow">
-        <span>تغطية الجبهة لحد خط الشعر</span>
-        <input type="range" id="topFill" min="0" max="100" value="100">
-        <output id="topFillOut">100%</output>
+        <span>دمج الحافة مع البشرة</span>
+        <input type="range" id="edgeBlend" min="0" max="100" value="70">
+        <output id="edgeBlendOut">70%</output>
+      </label>
+      <label class="sliderRow">
+        <span>امتداد الجبهة (لو لسه فيه فراغ)</span>
+        <input type="range" id="topFill" min="0" max="100" value="0">
+        <output id="topFillOut">0%</output>
       </label>
       <label class="sliderRow">
         <span>امتداد فوق (يغطّي الشعر)</span>
@@ -183,6 +188,6 @@
   <span>كل الحساب محلي في المتصفح.</span>
 </footer>
 
-<script type="module" src="main.js?v=4"></script>
+<script type="module" src="main.js?v=5"></script>
 </body>
 </html>

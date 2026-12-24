@@ -1,4 +1,4 @@
-import { FaceMaskApp } from './app.js?v=4';
+import { FaceMaskApp } from './app.js?v=5';
 
 window.__bootStarted = true;
 
@@ -35,6 +35,7 @@ app.setAlpha(Number(alphaIn.value) / 100);
 app.setExpand(Number($('expand').value) / 100);
 app.setHairExt(Number($('hair').value) / 100);
 app.setTopFill(Number($('topFill').value) / 100);
+app.setEdgeBlend(Number($('edgeBlend').value) / 100);
 
 function setStatus(msg, cls = '') {
   statusEl.textContent = msg;
@@ -193,6 +194,13 @@ expandIn.addEventListener('input', () => {
   const v = Number(expandIn.value);
   app.setExpand(v / 100);
   expandOut.textContent = v + '%';
+});
+const edgeIn = $('edgeBlend');
+const edgeOut = $('edgeBlendOut');
+edgeIn.addEventListener('input', () => {
+  const v = Number(edgeIn.value);
+  app.setEdgeBlend(v / 100);
+  edgeOut.textContent = v + '%';
 });
 const topFillIn = $('topFill');
 const topFillOut = $('topFillOut');
