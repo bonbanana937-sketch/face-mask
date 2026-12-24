@@ -113,6 +113,11 @@ export class FaceMaskApp {
     this.hairExt = 0.0;
     this.hairBoost = 0.85;
     this.hairWide = 1.3;
+    this.topFill = 1.0;
+    this.topLift = 0.075;
+    this.autoHairline = true;
+    this._hairlineLift = 0;
+    this._hlFrame = 0;
     this.matchLight = true;
     this.smooth = true;
     this.speaking = false;
@@ -299,6 +304,11 @@ export class FaceMaskApp {
   setAlpha(a) { this.alpha = Math.max(0, Math.min(1, a)); }
   setExpand(e) { this.expand = Math.max(0, Math.min(0.3, e)); }
   setHairExt(h) { this.hairExt = Math.max(0, Math.min(0.6, h)); }
+  setAutoHairline(v) { this.autoHairline = !!v; this._hairlineLift = 0; }
+  setTopFill(fill, lift) {
+    this.topFill = Math.max(0, Math.min(1, fill));
+    if (lift !== undefined && lift !== null) this.topLift = Math.max(0, Math.min(0.2, lift));
+  }
   setHairTune(boost, wide) { this.hairBoost = Math.max(0, Math.min(1, boost)); this.hairWide = Math.max(0, Math.min(2.5, wide)); }
   setMatchLight(v) { this.matchLight = !!v; }
   setSmooth(v) { this.smooth = !!v; this._prevLm = null; }
@@ -334,6 +344,58 @@ export class FaceMaskApp {
     const ratio = w / h;
     const jawRatio = jaw / (w || 0.001);
     return { ratio: +ratio.toFixed(3), jawRatio: +jawRatio.toFixed(3), softLean: ratio > 0.745 || jawRatio < 0.87 };
+  }
+
+  // Estimate how far above the mesh's top landmark the real hairline sits, in face heights.
+  // Walks up a few columns over the forehead on a downscaled copy of the video frame and
+  // stops where the skin stops being skin. Returns 0 when it cannot tell.
+  _estimateHairline(lms, video) {
+    if (!this._hl || !this._hlCtx) {
+      this._hl = document.createElement('canvas');
+      this._hl.width = 160; this._hl.height = 90;
+      this._hlCtx = this._hl.getContext('2d', { willReadFrequently: true });
+    }
+    const W = this._hl.width, H = this._hl.height;
+    try { this._hlCtx.drawImage(video, 0, 0, W, H); } catch { return 0; }
+    let data;
+    try { data = this._hlCtx.getImageData(0, 0, W, H).data; } catch { return 0; }
+    const luma = (x, y) => {
+      const i = ((y | 0) * W + (x | 0)) * 4;
+      return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    };
+    const top = lms[10], chin = lms[152], cL = lms[234], cR = lms[454];
+    const faceH = Math.abs(chin.y - top.y);
+    if (!(faceH > 0.01)) return 0;
+    // skin reference: just above the middle of the brows, a little below the mesh top
+    const brow = lms[9];
+    const refY = (brow.y + top.y) / 2;
+    const refX = (brow.x + top.x) / 2;
+    let skin = 0, n = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = refX * W + dx, y = refY * H + dy;
+      if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
+      skin += luma(x, y); n++;
+    }
+    if (!n) return 0;
+    skin /= n;
+    if (skin < 25) return 0;
+    const halfW = Math.abs(cR.x - cL.x) / 2;
+    const cx = (cL.x + cR.x) / 2;
+    const found = [];
+    for (const k of [-0.45, -0.22, 0, 0.22, 0.45]) {
+      const x = (cx + halfW * k) * W;
+      if (x < 1 || x >= W - 1) continue;
+      const y0 = Math.max(1, refY * H);
+      const yStop = Math.max(1, (top.y - faceH * 0.55) * H);
+      for (let y = y0; y > yStop; y -= 1) {
+        if (luma(x, y) < skin * 0.62) { found.push(y / H); break; }
+      }
+    }
+    if (found.length < 2) return 0;
+    found.sort((a, b) => a - b);
+    const hairY = found[Math.floor(found.length / 2)];
+    const lift = (top.y - hairY) / faceH;
+    return Math.max(0, Math.min(0.26, lift));
   }
 
   _smoothLm(lms) {
@@ -440,13 +502,28 @@ export class FaceMaskApp {
     // hair extension: pull the top edge of the mesh up over the hair.
     // The lift is capped by how much of the source photo sits above its own hairline,
     // so the mask shows the source's hair instead of smearing the image edge.
-    let liftFace = 0, srcFH = 0.4;
-    if (this.hairExt > 0.001) {
+    // Two separate lifts:
+    //  - hairExt pulls the top edge up over the hair and drags the source's hair texture with it;
+    //  - topFill closes the small gap between the top edge of the mask and the hairline.
+    //    It only moves the geometry, so the forehead stays source skin instead of pulling hair down.
+    let liftFace = 0, uvLiftFace = 0, srcFH = 0.4;
+    if (this.hairExt > 0.001 || this.topFill > 0.001) {
       const srcTop = this.srcLm[10].y, srcChin = this.srcLm[152].y;
       srcFH = Math.max(0.02, Math.abs(srcChin - srcTop));
       const avail = Math.max(0, srcTop - 0.012) / srcFH;
-      liftFace = Math.min(this.hairExt, avail);
+      uvLiftFace = Math.min(this.hairExt, avail);
+      liftFace = uvLiftFace + this.topLift * this.topFill;
     }
+    if (this.topFill > 0.001 && this.autoHairline) {
+      // refresh a few times a second, then ease toward the estimate so it does not jitter
+      if ((this._hlFrame++ % 6) === 0) {
+        const est = this._estimateHairline(lms, this.video);
+        if (est > 0) this._hairlineLift += (est - this._hairlineLift) * 0.5;
+      }
+      liftFace = Math.max(liftFace, Math.max(this.topLift * this.topFill, this._hairlineLift));
+    }
+    let alphaBoost = this.topFill * 0.9;
+    if (this.hairExt > 0.001) alphaBoost = Math.max(alphaBoost, this.hairBoost);
 
     // jaw / mouth animation while speaking
     let mY = 0, mcx = 0, mouthW = 1;
@@ -476,8 +553,8 @@ export class FaceMaskApp {
           vy -= liftFace * faceH * w;
           widen = 1 + this.hairWide * liftFace * w;
           vx = cx + (vx - cx) * widen;
-          liftUv = liftFace * srcFH * w;
-          alphaW = FEATHER[i] + (1 - FEATHER[i]) * w * this.hairBoost;
+          liftUv = uvLiftFace * srcFH * w;
+          alphaW = FEATHER[i] + (1 - FEATHER[i]) * w * alphaBoost;
         }
       }
       if (this.mouthOpen > 0.01 && vy > mY) {
