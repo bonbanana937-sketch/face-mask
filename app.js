@@ -1,4 +1,4 @@
-import { FaceLandmarker, FilesetResolver } from './vendor/vision_bundle.mjs';
+import { FaceLandmarker, ImageSegmenter, FilesetResolver } from './vendor/vision_bundle.mjs';
 import { FACE_TRIANGLES } from './triangles.js';
 
 const NPTS = 468;
@@ -23,10 +23,12 @@ attribute float a_a;
 uniform vec2 u_res;
 varying vec2 v_uv;
 varying float v_a;
+varying vec2 v_spos;
 void main(){
   v_uv = a_uv;
   v_a = a_a;
   vec2 c = a_pos / u_res;
+  v_spos = c;
   gl_Position = vec4(c.x * 2.0 - 1.0, 1.0 - c.y * 2.0, 0.0, 1.0);
 }
 `;
@@ -34,13 +36,23 @@ const FS_MESH = `
 precision mediump float;
 varying vec2 v_uv;
 varying float v_a;
+varying vec2 v_spos;
 uniform sampler2D u_tex;
+uniform sampler2D u_mask;
 uniform float u_alpha;
+uniform float u_useMask;
+uniform float u_mirror;
 uniform vec3 u_gain;
 void main(){
   vec4 c = texture2D(u_tex, v_uv);
   vec3 rgb = clamp(c.rgb * u_gain, 0.0, 1.0);
-  gl_FragColor = vec4(rgb, c.a * u_alpha * v_a);
+  float m = 1.0;
+  if (u_useMask > 0.5) {
+    float mx = u_mirror > 0.5 ? 1.0 - v_spos.x : v_spos.x;
+    float raw = texture2D(u_mask, vec2(mx, v_spos.y)).r;
+    m = smoothstep(0.12, 0.88, raw);
+  }
+  gl_FragColor = vec4(rgb, c.a * u_alpha * v_a * m);
 }
 `;
 
@@ -70,8 +82,8 @@ const FEATHER = (() => {
     const v = q.shift();
     for (const w of adj[v]) if (ring[w] > ring[v] + 1) { ring[w] = ring[v] + 1; q.push(w); }
   }
-  const w = [0.0, 0.28, 0.62, 0.88, 1];
-  return new Float32Array(Array.from({ length: n }, (_, i) => w[Math.min(4, ring[i])]));
+  const w = [0.0, 0.55, 0.92, 1];
+  return new Float32Array(Array.from({ length: n }, (_, i) => w[Math.min(3, ring[i])]));
 })();
 
 function sh(gl, type, src) {
@@ -97,12 +109,16 @@ export class FaceMaskApp {
     this.onStatus = opts.onStatus || (() => {});
     this.onState = opts.onState || (() => {});
     this.alpha = 1;
-    this.expand = 0.1;
+    this.expand = 0.06;
     this.matchLight = true;
     this.smooth = true;
     this.speaking = false;
     this.mouthOpen = 0;
     this.mouthLevel = null;
+    this.segmenter = null;
+    this.maskTex = null;
+    this.maskReady = false;
+    this._maskFrame = 0;
     this._prevLm = null;
     this.srcMean = null;
     this.liveMean = null;
@@ -131,7 +147,7 @@ export class FaceMaskApp {
     this.pBg = prog(gl, VS_BG, FS_BG);
     this.pMesh = prog(gl, VS_MESH, FS_MESH);
     this.uBg = { pos: gl.getAttribLocation(this.pBg, 'a_pos'), uv: gl.getAttribLocation(this.pBg, 'a_uv'), tex: gl.getUniformLocation(this.pBg, 'u_tex') };
-    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res'), gain: gl.getUniformLocation(this.pMesh, 'u_gain') };
+    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res'), gain: gl.getUniformLocation(this.pMesh, 'u_gain'), mask: gl.getUniformLocation(this.pMesh, 'u_mask'), useMask: gl.getUniformLocation(this.pMesh, 'u_useMask'), mirror: gl.getUniformLocation(this.pMesh, 'u_mirror') };
 
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -155,6 +171,32 @@ export class FaceMaskApp {
     } catch (e) {
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, { baseOptions: { ...base, delegate: 'CPU' }, ...common });
     }
+    this.maskTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([255]));
+
+    try {
+      this.segmenter = await ImageSegmenter.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: './assets/selfie_multiclass.tflite', delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        outputCategoryMask: true,
+        outputConfidenceMasks: false,
+      });
+    } catch (e) {
+      try {
+        this.segmenter = await ImageSegmenter.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: './assets/selfie_multiclass.tflite', delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          outputCategoryMask: true,
+          outputConfidenceMasks: false,
+        });
+      } catch (e2) { this.segmenter = null; }
+    }
+
     this._ready = true;
     this._clear();
     return true;
@@ -338,6 +380,27 @@ export class FaceMaskApp {
         lms = res && res.faceLandmarks && res.faceLandmarks.length ? res.faceLandmarks[0] : null;
       } catch (e) { /* keep last frame */ }
       this._frameNo++;
+      if (this.segmenter && this._frameNo % 3 === 0 && v.readyState >= 2) {
+        try {
+          const seg = this.segmenter.segmentForVideo(v, performance.now());
+          const mk = seg.categoryMask;
+          if (mk) {
+            const w = mk.width, h = mk.height;
+            const cat = mk.getAsUint8Array();
+            const out = new Uint8Array(w * h);
+            for (let i = 0; i < cat.length; i++) {
+              const c = cat[i];
+              out[i] = c === 3 ? 255 : (c === 2 ? 110 : 0);
+            }
+            const gl2 = this.gl;
+            gl2.bindTexture(gl2.TEXTURE_2D, this.maskTex);
+            gl2.pixelStorei(gl2.UNPACK_FLIP_Y_WEBGL, false);
+            gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.LUMINANCE, w, h, 0, gl2.LUMINANCE, gl2.UNSIGNED_BYTE, out);
+            this.maskReady = true;
+          }
+          if (seg.close) seg.close();
+        } catch (e) { this.maskReady = false; }
+      }
       if (lms) {
         lms = this._smoothLm(lms);
         if (this.matchLight && this._frameNo % 8 === 0) {
@@ -418,7 +481,7 @@ export class FaceMaskApp {
       const px = (this.mirror ? 1 - l.x : l.x) * W;
       const py = l.y * H;
       let vx = cx + (px - cx) * f;
-      let vy = cy + (py - cy) * (1 + (f - 1) * 1.12);
+      let vy = cy + (py - cy) * (1 + (f - 1) * 1.0);
       if (this.mouthOpen > 0.01 && vy > mY) {
         const dy = Math.min(1, (vy - mY) / Math.max(8, chinY - mY));
         const dx = Math.abs(vx - mcx) / Math.max(10, mouthW * 0.8);
@@ -457,6 +520,12 @@ export class FaceMaskApp {
       }
     }
     gl.uniform3f(this.uMesh.gain, gain[0], gain[1], gain[2]);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+    gl.uniform1i(this.uMesh.mask, 1);
+    gl.uniform1f(this.uMesh.useMask, this.maskReady ? 1 : 0);
+    gl.uniform1f(this.uMesh.mirror, this.mirror ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.drawElements(gl.TRIANGLES, FACE_TRIANGLES.length, gl.UNSIGNED_SHORT, 0);
@@ -472,6 +541,27 @@ export class FaceMaskApp {
         lms = res && res.faceLandmarks && res.faceLandmarks.length ? res.faceLandmarks[0] : null;
       } catch {}
       this._frameNo++;
+      if (this.segmenter && this._frameNo % 3 === 0 && v.readyState >= 2) {
+        try {
+          const seg = this.segmenter.segmentForVideo(v, performance.now());
+          const mk = seg.categoryMask;
+          if (mk) {
+            const w = mk.width, h = mk.height;
+            const cat = mk.getAsUint8Array();
+            const out = new Uint8Array(w * h);
+            for (let i = 0; i < cat.length; i++) {
+              const c = cat[i];
+              out[i] = c === 3 ? 255 : (c === 2 ? 110 : 0);
+            }
+            const gl2 = this.gl;
+            gl2.bindTexture(gl2.TEXTURE_2D, this.maskTex);
+            gl2.pixelStorei(gl2.UNPACK_FLIP_Y_WEBGL, false);
+            gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.LUMINANCE, w, h, 0, gl2.LUMINANCE, gl2.UNSIGNED_BYTE, out);
+            this.maskReady = true;
+          }
+          if (seg.close) seg.close();
+        } catch (e) { this.maskReady = false; }
+      }
       if (lms) {
         lms = this._smoothLm(lms);
         if (this.matchLight && this._frameNo % 8 === 0) {
