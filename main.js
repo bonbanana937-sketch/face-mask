@@ -181,6 +181,14 @@ alphaIn.addEventListener('input', () => {
 });
 
 mirrorIn.addEventListener('change', () => app.setMirror(mirrorIn.checked));
+const expandIn = $('expand');
+const expandOut = $('expandOut');
+expandIn.addEventListener('input', () => {
+  const v = Number(expandIn.value);
+  app.setExpand(v / 100);
+  expandOut.textContent = v + '%';
+});
+$('matchLight').addEventListener('change', (e) => app.setMatchLight(e.target.checked));
 $('transparentBg').addEventListener('change', (e) => {
   app.setTransparent(e.target.checked);
   stage.classList.toggle('transparent', e.target.checked);
@@ -207,6 +215,87 @@ setInterval(() => {
   if (app.faces) setStatus('الوش متعرّف عليه — ' + app.fps + ' إطار/ث', 'ok');
   else setStatus('مفيش وش قدام الكاميرا.', '');
 }, 1000);
+
+// ---------- الصوت والكلام ----------
+const voiceOn = $('voiceOn');
+const voiceBox = $('voiceBox');
+const voiceSel = $('voiceSel');
+const rateIn = $('rate');
+const rateOut = $('rateOut');
+const pitchIn = $('pitch');
+const pitchOut = $('pitchOut');
+const speakText = $('speakText');
+const btnTestVoice = $('btnTestVoice');
+const btnSpeak = $('btnSpeak');
+const voiceStatus = $('voiceStatus');
+
+const synth = window.speechSynthesis;
+let voices = [];
+
+function fillVoices() {
+  if (!synth) {
+    voiceStatus.textContent = 'المتصفح ده مش بيدعم الكلام.';
+    btnTestVoice.disabled = true;
+    btnSpeak.disabled = true;
+    return;
+  }
+  voices = synth.getVoices() || [];
+  const ar = voices.filter((v) => (v.lang || '').toLowerCase().startsWith('ar'));
+  const list = ar.length ? ar : voices;
+  voiceSel.innerHTML = '';
+  if (!list.length) {
+    const o = document.createElement('option');
+    o.textContent = 'مفيش أصوات على الجهاز';
+    voiceSel.appendChild(o);
+    voiceStatus.textContent = 'مفيش أصوات كلام متاحة. في ويندوز: Settings ← Time & language ← Language ← أضف Arabic واختار Speech.';
+    return;
+  }
+  for (const v of list) {
+    const o = document.createElement('option');
+    o.value = v.voiceURI;
+    o.textContent = v.name + ' — ' + v.lang;
+    voiceSel.appendChild(o);
+  }
+  voiceStatus.textContent = ar.length ? 'فيه ' + ar.length + ' صوت عربي على الجهاز' : 'مفيش صوت عربي، دي الأصوات المتاحة';
+}
+if (synth) { fillVoices(); synth.onvoiceschanged = fillVoices; }
+
+function stopSpeaking() {
+  if (synth) synth.cancel();
+  app.setSpeaking(false);
+  btnSpeak.textContent = 'تكلم';
+}
+
+function speakNow() {
+  if (!synth) return;
+  const txt = (speakText.value || '').trim();
+  if (!txt) { voiceStatus.textContent = 'اكتب حاجة الأول.'; return; }
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(txt);
+  const v = voices.find((x) => x.voiceURI === voiceSel.value);
+  if (v) u.voice = v;
+  u.rate = Number(rateIn.value) / 100;
+  u.pitch = Number(pitchIn.value) / 100;
+  u.onstart = () => { app.setSpeaking(true); btnSpeak.textContent = 'وقف'; voiceStatus.textContent = 'بيتكلم…'; };
+  u.onend = () => { stopSpeaking(); voiceStatus.textContent = ''; };
+  u.onerror = () => { stopSpeaking(); voiceStatus.textContent = 'حصل خطأ في تشغيل الصوت.'; };
+  synth.speak(u);
+}
+
+voiceOn.addEventListener('change', () => {
+  voiceBox.hidden = !voiceOn.checked;
+  if (!voiceOn.checked) stopSpeaking();
+  if (voiceOn.checked) fillVoices();
+});
+rateIn.addEventListener('input', () => { rateOut.textContent = (Number(rateIn.value) / 100).toFixed(1) + '×'; });
+pitchIn.addEventListener('input', () => { pitchOut.textContent = (Number(pitchIn.value) / 100).toFixed(1); });
+btnTestVoice.addEventListener('click', () => { voiceOn.checked = true; voiceBox.hidden = false; speakNow(); });
+btnSpeak.addEventListener('click', () => {
+  if (synth && synth.speaking) stopSpeaking();
+  else speakNow();
+});
+
+window.__voice = { speakNow, stopSpeaking, fillVoices, count: () => (voices || []).length };
 
 boot();
 watchPerm();

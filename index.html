@@ -86,10 +86,46 @@
         <input type="checkbox" id="mirror" checked>
         <span>اعكس الصورة (زي المراية)</span>
       </label>
+      <label class="sliderRow">
+        <span>تغطية القناع</span>
+        <input type="range" id="expand" min="0" max="26" value="10">
+        <output id="expandOut">10%</output>
+      </label>
+      <label class="checkRow">
+        <input type="checkbox" id="matchLight" checked>
+        <span>مطابقة إضاءة الكاميرا</span>
+      </label>
       <label class="checkRow">
         <input type="checkbox" id="transparentBg">
         <span>خلفية شفافة (لـ OBS Browser Source)</span>
       </label>
+    </div>
+
+    <div class="group">
+      <div class="label">الصوت والكلام (اختياري)</div>
+      <label class="checkRow">
+        <input type="checkbox" id="voiceOn">
+        <span>خلّي الصورة تتكلم</span>
+      </label>
+      <div id="voiceBox" class="voiceBox" hidden>
+        <select id="voiceSel" class="select"></select>
+        <label class="sliderRow">
+          <span>السرعة</span>
+          <input type="range" id="rate" min="50" max="150" value="100">
+          <output id="rateOut">1.0×</output>
+        </label>
+        <label class="sliderRow">
+          <span>النغمة</span>
+          <input type="range" id="pitch" min="40" max="180" value="100">
+          <output id="pitchOut">1.0</output>
+        </label>
+        <textarea id="speakText" rows="2">أهلاً بيك، أنا شغال على الموقع</textarea>
+        <div class="row">
+          <button id="btnTestVoice" class="btn ghost">جرّب الصوت</button>
+          <button id="btnSpeak" class="btn accent">تكلم</button>
+        </div>
+        <div class="status" id="voiceStatus"></div>
+      </div>
     </div>
 
     <div class="group">

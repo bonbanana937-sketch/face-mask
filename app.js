@@ -36,9 +36,11 @@ varying vec2 v_uv;
 varying float v_a;
 uniform sampler2D u_tex;
 uniform float u_alpha;
+uniform vec3 u_gain;
 void main(){
   vec4 c = texture2D(u_tex, v_uv);
-  gl_FragColor = vec4(c.rgb, c.a * u_alpha * v_a);
+  vec3 rgb = clamp(c.rgb * u_gain, 0.0, 1.0);
+  gl_FragColor = vec4(rgb, c.a * u_alpha * v_a);
 }
 `;
 
@@ -68,8 +70,8 @@ const FEATHER = (() => {
     const v = q.shift();
     for (const w of adj[v]) if (ring[w] > ring[v] + 1) { ring[w] = ring[v] + 1; q.push(w); }
   }
-  const w = [0.12, 0.5, 0.85, 1];
-  return new Float32Array(Array.from({ length: n }, (_, i) => w[Math.min(3, ring[i])]));
+  const w = [0.0, 0.28, 0.62, 0.88, 1];
+  return new Float32Array(Array.from({ length: n }, (_, i) => w[Math.min(4, ring[i])]));
 })();
 
 function sh(gl, type, src) {
@@ -95,6 +97,15 @@ export class FaceMaskApp {
     this.onStatus = opts.onStatus || (() => {});
     this.onState = opts.onState || (() => {});
     this.alpha = 1;
+    this.expand = 0.1;
+    this.matchLight = true;
+    this.smooth = true;
+    this.speaking = false;
+    this.mouthOpen = 0;
+    this._prevLm = null;
+    this.srcMean = null;
+    this.liveMean = null;
+    this._frameNo = 0;
     this.mirror = true;
     this.transparent = false;
     this.landmarker = null;
@@ -119,7 +130,7 @@ export class FaceMaskApp {
     this.pBg = prog(gl, VS_BG, FS_BG);
     this.pMesh = prog(gl, VS_MESH, FS_MESH);
     this.uBg = { pos: gl.getAttribLocation(this.pBg, 'a_pos'), uv: gl.getAttribLocation(this.pBg, 'a_uv'), tex: gl.getUniformLocation(this.pBg, 'u_tex') };
-    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res') };
+    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res'), gain: gl.getUniformLocation(this.pMesh, 'u_gain') };
 
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -205,6 +216,7 @@ export class FaceMaskApp {
     this.stream = null;
     this.video.srcObject = null;
     this.lastLandmarks = null;
+    this._prevLm = null;
     this._clear();
   }
 
@@ -246,6 +258,7 @@ export class FaceMaskApp {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
     this.srcImage = img;
     this.srcLm = lm;
+    this.srcMean = this._meanOf(img, lm, img.naturalWidth || img.width, img.naturalHeight || img.height);
     this.srcName = name;
     return { ok: true, name, landmarks: lm.length };
   }
@@ -256,6 +269,50 @@ export class FaceMaskApp {
   }
 
   setAlpha(a) { this.alpha = Math.max(0, Math.min(1, a)); }
+  setExpand(e) { this.expand = Math.max(0, Math.min(0.3, e)); }
+  setMatchLight(v) { this.matchLight = !!v; }
+  setSmooth(v) { this.smooth = !!v; this._prevLm = null; }
+  setSpeaking(v) { this.speaking = !!v; if (!v) this.mouthOpen = 0; }
+
+  _meanOf(source, lm, sw, sh) {
+    if (!this._tiny) {
+      this._tiny = document.createElement('canvas');
+      this._tiny.width = 10; this._tiny.height = 10;
+      this._tinyCtx = this._tiny.getContext('2d', { willReadFrequently: true });
+    }
+    let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+    for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+    const pad = 0.02;
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+    x1 = Math.min(1, x1 + pad); y1 = Math.min(1, y1 + pad);
+    const rx = x0 * sw, ry = y0 * sh, rw = Math.max(2, (x1 - x0) * sw), rh = Math.max(2, (y1 - y0) * sh);
+    try {
+      this._tinyCtx.drawImage(source, rx, ry, rw, rh, 0, 0, 10, 10);
+      const d = this._tinyCtx.getImageData(0, 0, 10, 10).data;
+      let r = 0, g = 0, b = 0;
+      const n = d.length / 4;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+      return [r / n / 255, g / n / 255, b / n / 255];
+    } catch { return null; }
+  }
+
+  _smoothLm(lms) {
+    if (!this.smooth) return lms;
+    if (!this._prevLm || this._prevLm.length !== lms.length) {
+      this._prevLm = lms.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+      return this._prevLm;
+    }
+    let motion = 0;
+    for (let i = 0; i < lms.length; i++) motion += Math.abs(lms[i].x - this._prevLm[i].x) + Math.abs(lms[i].y - this._prevLm[i].y);
+    motion /= lms.length;
+    const a = motion > 0.008 ? 0.9 : 0.42;
+    for (let i = 0; i < lms.length; i++) {
+      this._prevLm[i].x += (lms[i].x - this._prevLm[i].x) * a;
+      this._prevLm[i].y += (lms[i].y - this._prevLm[i].y) * a;
+      this._prevLm[i].z += (lms[i].z - this._prevLm[i].z) * a;
+    }
+    return this._prevLm;
+  }
   setMirror(m) { this.mirror = !!m; }
   setTransparent(t) { this.transparent = !!t; }
 
@@ -268,9 +325,21 @@ export class FaceMaskApp {
         const res = this.landmarker.detectForVideo(v, performance.now());
         lms = res && res.faceLandmarks && res.faceLandmarks.length ? res.faceLandmarks[0] : null;
       } catch (e) { /* keep last frame */ }
+      this._frameNo++;
+      if (lms) {
+        lms = this._smoothLm(lms);
+        if (this.matchLight && this._frameNo % 8 === 0) {
+          const vm = this._meanOf(v, lms, v.videoWidth, v.videoHeight);
+          if (vm) this.liveMean = this.liveMean ? this.liveMean.map((x, i) => x * 0.6 + vm[i] * 0.4) : vm;
+        }
+      }
       this.lastLandmarks = lms;
       this.faces = lms ? 1 : 0;
       this._draw(lms);
+      if (this.speaking) {
+        const t = performance.now() / 1000;
+        this.mouthOpen = 0.25 + 0.75 * Math.abs(Math.sin(t * 8.5)) * (0.55 + 0.45 * Math.abs(Math.sin(t * 2.7 + 1)));
+      }
       this._frames++;
       const now = performance.now();
       if (now - this._fpsT > 700) { this.fps = Math.round((this._frames * 1000) / (now - this._fpsT)); this._frames = 0; this._fpsT = now; }
@@ -311,12 +380,40 @@ export class FaceMaskApp {
     if (!lms || !this.srcLm) return;
 
     const verts = new Float32Array(NPTS * 5);
+    let cx = 0, cy = 0, su = 0, sv = 0;
     for (let i = 0; i < NPTS; i++) {
       const l = lms[i], s = this.srcLm[i];
-      verts[i * 5] = (this.mirror ? 1 - l.x : l.x) * W;
-      verts[i * 5 + 1] = l.y * H;
-      verts[i * 5 + 2] = s.x;
-      verts[i * 5 + 3] = s.y;
+      cx += (this.mirror ? 1 - l.x : l.x) * W; cy += l.y * H;
+      su += s.x; sv += s.y;
+    }
+    cx /= NPTS; cy /= NPTS; su /= NPTS; sv /= NPTS;
+
+    // jaw / mouth animation while speaking
+    let mY = 0, chinY = 0, mcx = 0, mouthW = 1;
+    if (this.mouthOpen > 0.01) {
+      mY = lms[14].y * H;
+      chinY = lms[152].y * H;
+      mcx = (this.mirror ? 1 - lms[14].x : lms[14].x) * W;
+      mouthW = Math.abs(lms[291].x - lms[61].x) * W || 1;
+    }
+    for (let i = 0; i < NPTS; i++) {
+      const l = lms[i], s = this.srcLm[i];
+      const f = 1 + this.expand * (1 - FEATHER[i]);
+      const px = (this.mirror ? 1 - l.x : l.x) * W;
+      const py = l.y * H;
+      let vx = cx + (px - cx) * f;
+      let vy = cy + (py - cy) * (1 + (f - 1) * 1.12);
+      if (this.mouthOpen > 0.01 && vy > mY) {
+        const dy = Math.min(1, (vy - mY) / Math.max(8, chinY - mY));
+        const dx = Math.abs(vx - mcx) / Math.max(10, mouthW * 0.8);
+        const w = Math.max(0, 1 - dx * dx) * dy;
+        vy += this.mouthOpen * 0.06 * H * w;
+        vx += (vx - mcx) * 0.12 * w * this.mouthOpen;
+      }
+      verts[i * 5] = vx;
+      verts[i * 5 + 1] = vy;
+      verts[i * 5 + 2] = su + (s.x - su) * f;
+      verts[i * 5 + 3] = sv + (s.y - sv) * f;
       verts[i * 5 + 4] = FEATHER[i];
     }
     gl.useProgram(this.pMesh);
@@ -334,6 +431,16 @@ export class FaceMaskApp {
     gl.uniform1i(this.uMesh.tex, 0);
     gl.uniform1f(this.uMesh.alpha, this.alpha);
     gl.uniform2f(this.uMesh.res, W, H);
+    let gain = [1, 1, 1];
+    if (this.matchLight && this.srcMean && this.liveMean) {
+      const luma = (m) => 0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2];
+      const base = Math.min(1.45, Math.max(0.7, luma(this.liveMean) / Math.max(0.05, luma(this.srcMean))));
+      for (let k = 0; k < 3; k++) {
+        const pc = this.liveMean[k] / Math.max(0.04, this.srcMean[k]);
+        gain[k] = Math.min(1.6, Math.max(0.62, base * (1 + 0.3 * (pc - 1))));
+      }
+    }
+    gl.uniform3f(this.uMesh.gain, gain[0], gain[1], gain[2]);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.drawElements(gl.TRIANGLES, FACE_TRIANGLES.length, gl.UNSIGNED_SHORT, 0);
@@ -348,6 +455,14 @@ export class FaceMaskApp {
         const res = this.landmarker.detectForVideo(this.video, performance.now());
         lms = res && res.faceLandmarks && res.faceLandmarks.length ? res.faceLandmarks[0] : null;
       } catch {}
+      this._frameNo++;
+      if (lms) {
+        lms = this._smoothLm(lms);
+        if (this.matchLight && this._frameNo % 8 === 0) {
+          const vm = this._meanOf(v, lms, v.videoWidth, v.videoHeight);
+          if (vm) this.liveMean = this.liveMean ? this.liveMean.map((x, i) => x * 0.6 + vm[i] * 0.4) : vm;
+        }
+      }
       this.lastLandmarks = lms;
       this.faces = lms ? 1 : 0;
       this._draw(lms);
