@@ -125,6 +125,15 @@
           <button id="btnSpeak" class="btn accent">تكلم</button>
         </div>
         <div class="status" id="voiceStatus"></div>
+        <div class="recBox">
+          <div class="label">أو ارفع تسجيل صوتي قصير، والوش هيتحرك مع صوتك الحقيقي</div>
+          <div class="row">
+            <label class="btn file" for="audioFile">ارفع تسجيل</label>
+            <button id="btnPlayRec" class="btn ghost" disabled>شغّل التسجيل</button>
+          </div>
+          <input type="file" id="audioFile" accept="audio/*" hidden>
+          <div class="status" id="recStatus">مفيش تسجيل</div>
+        </div>
       </div>
     </div>
 

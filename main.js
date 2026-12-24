@@ -295,6 +295,75 @@ btnSpeak.addEventListener('click', () => {
   else speakNow();
 });
 
+// ---------- تسجيل صوتي + تحريك الفم مع الصوت الحقيقي ----------
+const audioIn = $('audioFile');
+const btnPlayRec = $('btnPlayRec');
+const recStatus = $('recStatus');
+let audioEl = null;
+let audioCtx = null;
+let analyser = null;
+let mouthRaf = 0;
+
+function resetAudioGraph() {
+  if (mouthRaf) cancelAnimationFrame(mouthRaf);
+  mouthRaf = 0;
+  app.setMouth(null);
+  if (audioCtx) { try { audioCtx.close(); } catch {} audioCtx = null; analyser = null; }
+}
+
+audioIn.addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  resetAudioGraph();
+  if (audioEl) { try { audioEl.pause(); } catch {} }
+  audioEl = new Audio(URL.createObjectURL(f));
+  audioEl.onended = () => { app.setMouth(null); btnPlayRec.textContent = 'شغّل التسجيل'; };
+  recStatus.textContent = 'جاهز: ' + f.name;
+  btnPlayRec.disabled = false;
+  btnPlayRec.textContent = 'شغّل التسجيل';
+});
+
+function mouthLoop() {
+  const buf = new Uint8Array(analyser.fftSize);
+  const tick = () => {
+    if (!audioEl || audioEl.paused || !analyser) { app.setMouth(null); return; }
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+    const rms = Math.sqrt(sum / buf.length);
+    app.setMouth(Math.min(1, rms * 7));
+    mouthRaf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+btnPlayRec.addEventListener('click', async () => {
+  if (!audioEl) return;
+  if (!audioEl.paused) {
+    audioEl.pause();
+    app.setMouth(null);
+    btnPlayRec.textContent = 'شغّل التسجيل';
+    return;
+  }
+  try {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      const srcNode = audioCtx.createMediaElementSource(audioEl);
+      srcNode.connect(analyser);
+      analyser.connect(audioCtx.destination);
+    }
+    await audioCtx.resume();
+    audioEl.currentTime = 0;
+    await audioEl.play();
+    btnPlayRec.textContent = 'وقف';
+    mouthLoop();
+  } catch (err) {
+    recStatus.textContent = 'مش قادر أشغّل التسجيل: ' + (err && err.message ? err.message : err);
+  }
+});
+
 window.__voice = { speakNow, stopSpeaking, fillVoices, count: () => (voices || []).length };
 
 boot();

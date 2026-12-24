@@ -102,6 +102,7 @@ export class FaceMaskApp {
     this.smooth = true;
     this.speaking = false;
     this.mouthOpen = 0;
+    this.mouthLevel = null;
     this._prevLm = null;
     this.srcMean = null;
     this.liveMean = null;
@@ -272,7 +273,8 @@ export class FaceMaskApp {
   setExpand(e) { this.expand = Math.max(0, Math.min(0.3, e)); }
   setMatchLight(v) { this.matchLight = !!v; }
   setSmooth(v) { this.smooth = !!v; this._prevLm = null; }
-  setSpeaking(v) { this.speaking = !!v; if (!v) this.mouthOpen = 0; }
+  setSpeaking(v) { this.speaking = !!v; if (!v) { this.mouthOpen = 0; this.mouthLevel = null; } }
+  setMouth(v) { this.mouthLevel = v === null || v === undefined ? null : Math.max(0, Math.min(1, v)); }
 
   _meanOf(source, lm, sw, sh) {
     if (!this._tiny) {
@@ -336,9 +338,13 @@ export class FaceMaskApp {
       this.lastLandmarks = lms;
       this.faces = lms ? 1 : 0;
       this._draw(lms);
-      if (this.speaking) {
+      if (this.mouthLevel !== null) {
+        this.mouthOpen = this.mouthLevel;
+      } else if (this.speaking) {
         const t = performance.now() / 1000;
         this.mouthOpen = 0.25 + 0.75 * Math.abs(Math.sin(t * 8.5)) * (0.55 + 0.45 * Math.abs(Math.sin(t * 2.7 + 1)));
+      } else {
+        this.mouthOpen = 0;
       }
       this._frames++;
       const now = performance.now();
