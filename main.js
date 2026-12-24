@@ -1,4 +1,4 @@
-import { FaceMaskApp } from './app.js';
+import { FaceMaskApp } from './app.js?v=3';
 
 window.__bootStarted = true;
 
