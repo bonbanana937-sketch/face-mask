@@ -39,6 +39,7 @@ varying float v_a;
 varying vec2 v_spos;
 uniform sampler2D u_tex;
 uniform sampler2D u_mask;
+uniform sampler2D u_srcMask;
 uniform float u_alpha;
 uniform float u_useMask;
 uniform float u_mirror;
@@ -46,13 +47,14 @@ uniform vec3 u_gain;
 void main(){
   vec4 c = texture2D(u_tex, v_uv);
   vec3 rgb = clamp(c.rgb * u_gain, 0.0, 1.0);
+  float srcA = texture2D(u_srcMask, v_uv).r;
   float m = 1.0;
   if (u_useMask > 0.5) {
     float mx = u_mirror > 0.5 ? 1.0 - v_spos.x : v_spos.x;
     float raw = texture2D(u_mask, vec2(mx, v_spos.y)).r;
     m = smoothstep(0.12, 0.88, raw);
   }
-  gl_FragColor = vec4(rgb, c.a * u_alpha * v_a * m);
+  gl_FragColor = vec4(rgb, c.a * u_alpha * v_a * m * smoothstep(0.15, 0.65, srcA));
 }
 `;
 
@@ -147,7 +149,7 @@ export class FaceMaskApp {
     this.pBg = prog(gl, VS_BG, FS_BG);
     this.pMesh = prog(gl, VS_MESH, FS_MESH);
     this.uBg = { pos: gl.getAttribLocation(this.pBg, 'a_pos'), uv: gl.getAttribLocation(this.pBg, 'a_uv'), tex: gl.getUniformLocation(this.pBg, 'u_tex') };
-    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res'), gain: gl.getUniformLocation(this.pMesh, 'u_gain'), mask: gl.getUniformLocation(this.pMesh, 'u_mask'), useMask: gl.getUniformLocation(this.pMesh, 'u_useMask'), mirror: gl.getUniformLocation(this.pMesh, 'u_mirror') };
+    this.uMesh = { pos: gl.getAttribLocation(this.pMesh, 'a_pos'), uv: gl.getAttribLocation(this.pMesh, 'a_uv'), aa: gl.getAttribLocation(this.pMesh, 'a_a'), tex: gl.getUniformLocation(this.pMesh, 'u_tex'), alpha: gl.getUniformLocation(this.pMesh, 'u_alpha'), res: gl.getUniformLocation(this.pMesh, 'u_res'), gain: gl.getUniformLocation(this.pMesh, 'u_gain'), mask: gl.getUniformLocation(this.pMesh, 'u_mask'), srcMask: gl.getUniformLocation(this.pMesh, 'u_srcMask'), useMask: gl.getUniformLocation(this.pMesh, 'u_useMask'), mirror: gl.getUniformLocation(this.pMesh, 'u_mirror') };
 
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -171,6 +173,14 @@ export class FaceMaskApp {
     } catch (e) {
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, { baseOptions: { ...base, delegate: 'CPU' }, ...common });
     }
+    this.srcMaskTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.srcMaskTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([255]));
+
     this.maskTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -303,6 +313,40 @@ export class FaceMaskApp {
     this.srcLm = lm;
     this.srcMean = this._meanOf(img, lm, img.naturalWidth || img.width, img.naturalHeight || img.height);
     this.faceMetrics = this._analyze(lm);
+    if (this.segmenter) {
+      try {
+        this.segmenter.setOptions({ runningMode: 'IMAGE' });
+        const sg = this.segmenter.segment(img);
+        const mk = sg.categoryMask;
+        if (mk) {
+          const w = mk.width, h = mk.height, cat = mk.getAsUint8Array();
+          const out = new Uint8Array(w * h);
+          for (let i = 0; i < cat.length; i++) out[i] = (cat[i] === 3 || cat[i] === 2) ? 255 : 0;
+          // dilate a few pixels so the mask edge keeps coverage instead of retreating
+          const dil = new Uint8Array(w * h);
+          const R = 7;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              let v = 0;
+              for (let dy = -R; dy <= R && !v; dy++) {
+                const yy = y + dy; if (yy < 0 || yy >= h) continue;
+                for (let dx = -R; dx <= R; dx++) {
+                  const xx = x + dx; if (xx < 0 || xx >= w) continue;
+                  if (out[yy * w + xx]) { v = 255; break; }
+                }
+              }
+              dil[y * w + x] = v;
+            }
+          }
+          const g2 = this.gl;
+          g2.bindTexture(g2.TEXTURE_2D, this.srcMaskTex);
+          g2.pixelStorei(g2.UNPACK_FLIP_Y_WEBGL, false);
+          g2.texImage2D(g2.TEXTURE_2D, 0, g2.LUMINANCE, w, h, 0, g2.LUMINANCE, g2.UNSIGNED_BYTE, dil);
+        }
+        if (sg.close) sg.close();
+        this.segmenter.setOptions({ runningMode: 'VIDEO' });
+      } catch (e) { try { this.segmenter.setOptions({ runningMode: 'VIDEO' }); } catch {} }
+    }
     this.srcName = name;
     return { ok: true, name, landmarks: lm.length };
   }
@@ -524,6 +568,9 @@ export class FaceMaskApp {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     gl.uniform1i(this.uMesh.mask, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.srcMaskTex);
+    gl.uniform1i(this.uMesh.srcMask, 2);
     gl.uniform1f(this.uMesh.useMask, this.maskReady ? 1 : 0);
     gl.uniform1f(this.uMesh.mirror, this.mirror ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);
