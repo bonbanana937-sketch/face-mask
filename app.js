@@ -260,6 +260,7 @@ export class FaceMaskApp {
     this.srcImage = img;
     this.srcLm = lm;
     this.srcMean = this._meanOf(img, lm, img.naturalWidth || img.width, img.naturalHeight || img.height);
+    this.faceMetrics = this._analyze(lm);
     this.srcName = name;
     return { ok: true, name, landmarks: lm.length };
   }
@@ -296,6 +297,15 @@ export class FaceMaskApp {
       for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
       return [r / n / 255, g / n / 255, b / n / 255];
     } catch { return null; }
+  }
+
+  _analyze(lm) {
+    const w = Math.abs(lm[234].x - lm[454].x);
+    const h = Math.abs(lm[10].y - lm[152].y) || 0.001;
+    const jaw = Math.abs(lm[172].x - lm[397].x);
+    const ratio = w / h;
+    const jawRatio = jaw / (w || 0.001);
+    return { ratio: +ratio.toFixed(3), jawRatio: +jawRatio.toFixed(3), softLean: ratio > 0.745 || jawRatio < 0.87 };
   }
 
   _smoothLm(lms) {

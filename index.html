@@ -66,6 +66,7 @@
       </div>
       <input type="file" id="fileInput" accept="image/*" hidden>
       <input type="file" id="camInput" accept="image/*" capture="user" hidden>
+      <div class="status" id="faceHint"></div>
       <div class="srcBox" id="srcBox" hidden>
         <img id="srcThumb" alt="">
         <div class="srcInfo">
@@ -122,9 +123,11 @@
         <textarea id="speakText" rows="2">أهلاً بيك، أنا شغال على الموقع</textarea>
         <div class="row">
           <button id="btnTestVoice" class="btn ghost">جرّب الصوت</button>
-          <button id="btnSpeak" class="btn accent">تكلم</button>
+          <button id="btnSpeakOnly" class="btn ghost">الصوت بس</button>
+          <button id="btnSpeak" class="btn accent">تكلم مع الوش</button>
         </div>
         <div class="status" id="voiceStatus"></div>
+        <p class="legal">الأصوات دي أصوات الجهاز نفسه (ويندوز/كروم). أصوات المشاهير أو أصوات أشخاص حقيقيين مش متاحة، والموقع مش بيعمل تعرّف على الأشخاص من الصور.</p>
         <div class="recBox">
           <div class="label">أو ارفع تسجيل صوتي قصير، والوش هيتحرك مع صوتك الحقيقي</div>
           <div class="row">

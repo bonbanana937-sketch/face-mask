@@ -158,6 +158,7 @@ async function usePhotoFile(file) {
     srcThumb.src = URL.createObjectURL(file);
     srcName.textContent = file.name || 'صورة';
     srcBox.hidden = false;
+    suggestFromFace(app.faceMetrics);
     setStatus(app.running ? 'التركيب شغال — حرّك وشك.' : 'الصورة جاهزة. شغّل الكاميرا.', 'ok');
   } catch (e) {
     setStatus('مش قادر أقرا الصورة دي: ' + (e && e.message ? e.message : e), 'err');
@@ -257,6 +258,7 @@ function fillVoices() {
     voiceSel.appendChild(o);
   }
   voiceStatus.textContent = ar.length ? 'فيه ' + ar.length + ' صوت عربي على الجهاز' : 'مفيش صوت عربي، دي الأصوات المتاحة';
+  if (app.faceMetrics) suggestFromFace(app.faceMetrics);
 }
 if (synth) { fillVoices(); synth.onvoiceschanged = fillVoices; }
 
@@ -266,7 +268,7 @@ function stopSpeaking() {
   btnSpeak.textContent = 'تكلم';
 }
 
-function speakNow() {
+function speakNow(animate = true) {
   if (!synth) return;
   const txt = (speakText.value || '').trim();
   if (!txt) { voiceStatus.textContent = 'اكتب حاجة الأول.'; return; }
@@ -276,7 +278,7 @@ function speakNow() {
   if (v) u.voice = v;
   u.rate = Number(rateIn.value) / 100;
   u.pitch = Number(pitchIn.value) / 100;
-  u.onstart = () => { app.setSpeaking(true); btnSpeak.textContent = 'وقف'; voiceStatus.textContent = 'بيتكلم…'; };
+  u.onstart = () => { if (animate) app.setSpeaking(true); btnSpeak.textContent = 'وقف'; voiceStatus.textContent = 'بيتكلم…'; };
   u.onend = () => { stopSpeaking(); voiceStatus.textContent = ''; };
   u.onerror = () => { stopSpeaking(); voiceStatus.textContent = 'حصل خطأ في تشغيل الصوت.'; };
   synth.speak(u);
@@ -289,7 +291,8 @@ voiceOn.addEventListener('change', () => {
 });
 rateIn.addEventListener('input', () => { rateOut.textContent = (Number(rateIn.value) / 100).toFixed(1) + '×'; });
 pitchIn.addEventListener('input', () => { pitchOut.textContent = (Number(pitchIn.value) / 100).toFixed(1); });
-btnTestVoice.addEventListener('click', () => { voiceOn.checked = true; voiceBox.hidden = false; speakNow(); });
+btnTestVoice.addEventListener('click', () => { voiceOn.checked = true; voiceBox.hidden = false; speakNow(false); });
+$('btnSpeakOnly').addEventListener('click', () => { voiceOn.checked = true; voiceBox.hidden = false; speakNow(false); });
 btnSpeak.addEventListener('click', () => {
   if (synth && synth.speaking) stopSpeaking();
   else speakNow();
@@ -364,7 +367,26 @@ btnPlayRec.addEventListener('click', async () => {
   }
 });
 
-window.__voice = { speakNow, stopSpeaking, fillVoices, count: () => (voices || []).length };
+function suggestFromFace(m) {
+  const hint = $('faceHint');
+  if (!m) { hint.textContent = ''; return; }
+  const soft = m.softLean;
+  hint.textContent = 'تحليل شكل الوش (تقدير تقريبي، مش تعرّف على شخص): ' + (soft ? 'ملامح أنعم' : 'ملامح أوسع') +
+    ' — نسبة العرض للطول ' + m.ratio + '.';
+  const target = soft ? 1.15 : 0.85;
+  pitchIn.value = Math.round(target * 100);
+  pitchOut.textContent = target.toFixed(1);
+  const want = soft ? /female|هدى|سلمى|زينب|ليلى|Hoda|Salma|Zeina|Laila|Amany|Sana|Nora|ريم/i : /male|شادي|ماجد|طارق|علي|حمزة|Naayf|Maged|Tarik|Ali|Hamza|Shakir/i;
+  const ar = voices.filter((v) => (v.lang || '').toLowerCase().startsWith('ar'));
+  const pool = ar.length ? ar : voices;
+  const pick = pool.find((v) => want.test(v.name)) || pool[0];
+  if (pick) {
+    voiceSel.value = pick.voiceURI;
+    voiceStatus.textContent = 'اقترحت صوت ' + pick.name + ' (' + pick.lang + ') — تقدير تقريبي من شكل الوش، وتقدر تغيّره.';
+  }
+}
+
+window.__voice = { speakNow, stopSpeaking, fillVoices, count: () => (voices || []).length, suggestFromFace };
 
 boot();
 watchPerm();
